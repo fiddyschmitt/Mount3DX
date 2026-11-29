@@ -11,6 +11,7 @@ using libCommon.Events;
 using libCommon.Utilities;
 using Microsoft.Win32;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace Mount3DX
 {
@@ -24,15 +25,15 @@ namespace Mount3DX
         //Session events can arrive once the window has closed
         bool closed;
 
-        //In the tray while the window is minimised, in place of the window's button on the taskbar.
-        //Clicking it shows the window again.
+        //In the tray for as long as Mount 3DX runs. Minimised, the window leaves the taskbar and waits
+        //behind it, and double-clicking it brings the window up.
         readonly TrayIcon? trayIcon;
 
         //Normal or maximised: how the window was before it was minimised, and how it comes back
         WindowState shownState = WindowState.Normal;
 
         //Started minimised, as the startup shortcut starts it: it is only in the tray, and the window
-        //isn't shown until the icon there is clicked
+        //isn't shown until the icon there is double-clicked
         public bool StartsInTray { get; }
 
         //Launching Mount 3DX again brings up this window
@@ -71,9 +72,8 @@ namespace Mount3DX
             {
                 Icon = Icon,
                 ToolTipText = PROGRAM_NAME,
-                IsVisible = StartsInTray,
             };
-            trayIcon.Clicked += (sender, e) => ShowFromTray();
+            trayIcon.Clicked += (sender, e) => TrayIconClicked();
             TrayIcon.SetIcons(Application.Current!, new TrayIcons { trayIcon });
 
             if (showWindowRequests != null)
@@ -549,7 +549,7 @@ namespace Mount3DX
             }
         }
 
-        //The window leaves the taskbar, and its icon waits in the tray
+        //The window leaves the taskbar, and waits behind the tray icon
         void MinimiseToTray()
         {
             //Not once it is back or closed, nor while a message is open over it: hiding the window would
@@ -557,23 +557,48 @@ namespace Mount3DX
             if (trayIcon == null || closed || WindowState != WindowState.Minimized || OwnedWindows.Count > 0) return;
 
             Hide();
-            trayIcon.IsVisible = true;
         }
 
-        //The tray icon was clicked: the window comes back as it was, or is shown for the first time if it
-        //started in the tray, and comes to the front
+        //Out of the tray: the window comes back as it was, or is shown for the first time if it started
+        //there, and comes to the front
         void ShowFromTray()
         {
-            if (trayIcon == null || closed) return;
+            if (closed) return;
 
-            trayIcon.IsVisible = false;
             WindowState = shownState;
             ShowActivated = true;
             Show();
             Activate();
         }
 
-        //Mount 3DX was launched again: the window comes up at the front, wherever it was
+        //When the tray icon was last clicked, while that click could still be the first of a double-click
+        long? trayIconClickedAt;
+
+        //Avalonia's tray icon tells of single clicks only, as each is released, so a double-click is two
+        //of them within the system's double-click time. A single click does nothing.
+        void TrayIconClicked()
+        {
+            var now = Stopwatch.GetTimestamp();
+
+            //the user's setting, as it is now
+            var doubleClickTime = TimeSpan.FromMilliseconds(GetDoubleClickTime());
+
+            if (trayIconClickedAt is long first && Stopwatch.GetElapsedTime(first, now) <= doubleClickTime)
+            {
+                //and a third click starts again
+                trayIconClickedAt = null;
+                BringToFront();
+                return;
+            }
+
+            trayIconClickedAt = now;
+        }
+
+        [LibraryImport("user32.dll")]
+        private static partial uint GetDoubleClickTime();
+
+        //The tray icon was double-clicked, or Mount 3DX was launched again: the window comes up at the
+        //front, wherever it was
         void BringToFront()
         {
             if (closed) return;
